@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import time
+import urllib.request
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional, TypedDict
@@ -24,9 +27,24 @@ DATA_RESEARCH_DIR = ROOT / "data" / "research"
 CANONICAL_FACTS_PATH = ROOT / "data" / "canonical_facts.json"
 SITE_BUNDLES_DIR = ROOT / "site" / "src" / "data" / "indicator-bundles"
 SITE_SCORECARDS_DIR = ROOT / "site" / "src" / "data" / "scorecard-blobs"
+SITE_SDI_PATH = "/states/state-distress-index.json"
 
 FileSignature = tuple[bool, int, int]
 DirectorySignature = tuple[tuple[str, int, int], ...]
+
+# Live reads of the published site. Off unless this is set; the server's
+# Dockerfile sets it, so tests and local runs never reach the network.
+SITE_BASE_URL_ENV = "MCP_SITE_BASE_URL"
+# The site's edge refuses Python's default client name.
+SITE_USER_AGENT = "AmericanDefaultMCP/1.0"
+SITE_TIMEOUT_SECONDS = 3
+SITE_KEEP_SECONDS = 3600
+# A site that isn't answering is asked again this soon, not on every call.
+SITE_FAILURE_KEEP_SECONDS = 300
+
+# url -> (expires at, payload). Only code-built paths reach this, so it stays
+# one entry per known indicator plus the index.
+_site_reads: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
 
 
 class IndicatorMeta(TypedDict, total=False):
@@ -298,6 +316,82 @@ def _load_cdi_dataset_metadata_cached(_signature: FileSignature) -> dict[str, An
     }
 
 
+def load_site_json(path: str) -> Optional[dict[str, Any]]:
+    """Read one published JSON file from the site, or None to use the copy.
+
+    Keeps a good read for an hour. If a refresh fails it keeps serving the last
+    good read for the failure window, so a blip doesn't step the answer back to
+    the older uploaded copy. Never raises on a network or parse failure.
+    """
+    base = os.environ.get(SITE_BASE_URL_ENV, "").rstrip("/")
+    if not base:
+        return None
+    url = f"{base}{path}"
+    now = time.monotonic()
+    kept = _site_reads.get(url)
+    if kept is not None and now < kept[0]:
+        return kept[1]
+
+    request = urllib.request.Request(url, headers={"User-Agent": SITE_USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=SITE_TIMEOUT_SECONDS) as response:
+            payload = json.load(response)
+        if not isinstance(payload, dict):
+            raise ValueError("top level is not an object")
+    except (OSError, ValueError) as exc:
+        logger.warning("site read failed for %s: %s", url, exc)
+        last_good = kept[1] if kept is not None else None
+        _site_reads[url] = (now + SITE_FAILURE_KEEP_SECONDS, last_good)
+        return last_good
+    logger.info("site read ok: %s", url)
+    _site_reads[url] = (now + SITE_KEEP_SECONDS, payload)
+    return payload
+
+
+def county_url(state_slug: str, county_slug: str) -> str:
+    if not (state_slug and county_slug):
+        return ""
+    return f"https://americandefault.org/counties/{state_slug}/{county_slug}/"
+
+
+def load_county_index() -> list[dict[str, Any]]:
+    """One compact row per county scorecard, in national rank order (1 = most
+    distressed). Built from the same blobs `get_county_scorecard` reads."""
+    return _load_county_index_cached(_directory_signature(SITE_SCORECARDS_DIR))
+
+
+@lru_cache(maxsize=1)
+def _load_county_index_cached(_signature: DirectorySignature) -> list[dict[str, Any]]:
+    rows = []
+    for path in SITE_SCORECARDS_DIR.glob("*.json"):
+        b = json.loads(path.read_text())
+        rows.append({
+            "fips": b.get("fips", path.stem),
+            "county_name": b.get("county_name", ""),
+            "state_name": b.get("state_name", ""),
+            "state_abbr": b.get("state_abbr", ""),
+            "composite_score": b.get("composite_score"),
+            "score_gloss": b.get("score_gloss", ""),
+            "national_rank": b.get("national_rank"),
+            "state_rank": b.get("state_rank"),
+            "population": b.get("population"),
+            "url": county_url(b.get("state_slug", ""), b.get("county_slug", "")),
+        })
+    rows.sort(key=lambda r: (r["national_rank"] or 10**6, r["fips"]))
+    return rows
+
+
+def load_state_index() -> Optional[dict[str, Any]]:
+    """The published State Distress Index table, or None when the site can't
+    be read. The site serves the approved release; the image carries no copy
+    because per-state figures have one source (canonical facts hold only the
+    summary)."""
+    site = load_site_json(SITE_SDI_PATH)
+    if site and isinstance(site.get("places"), list):
+        return site
+    return None
+
+
 def clear_loader_caches() -> None:
     """Clear MCP data-loader caches.
 
@@ -312,6 +406,8 @@ def clear_loader_caches() -> None:
     _load_leading_indicators_cached.cache_clear()
     _load_registry_freshness_cached.cache_clear()
     _load_cdi_dataset_metadata_cached.cache_clear()
+    _load_county_index_cached.cache_clear()
+    _site_reads.clear()
 
 
 def normalize_fips(raw: Any) -> Optional[str]:

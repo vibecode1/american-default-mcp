@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "american-default-mcp/v1/search_counties_input.json",
+  "title": "search_counties input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "query"
+  ],
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "County name, with or without 'County' (e.g. 'Cook', 'Orleans Parish')."
+    },
+    "state": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 40,
+      "description": "Optional two-letter code or full state name."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "Max results; clamped to 25."
+    }
+  }
+}

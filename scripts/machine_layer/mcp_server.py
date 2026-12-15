@@ -66,6 +66,9 @@ from scripts.machine_layer.tools import (  # noqa: E402
     get_cross_correlations,
     get_indicator,
     get_indicator_v2,
+    get_state_scorecard,
+    get_top_distressed,
+    search_counties,
     search_indicators,
 )
 
@@ -120,8 +123,9 @@ mcp = MCPServer(
     website_url=REGISTRY["websiteUrl"],
     instructions=(
         "Research U.S. household financial distress using public indicators, "
-        "county scorecards, and the American Distress Index. Search indicators "
-        "before choosing a slug. Prefer get_indicator_v2 for comparisons: respect "
+        "state and county distress scores, and the American Distress Index. Search "
+        "indicators before choosing a slug, and use search_counties to find a "
+        "county's FIPS code. Prefer get_indicator_v2 for comparisons: respect "
         "series_breaks, trend_suppressed, observation dates, and freshness warnings. "
         "Cite the original publisher and the American Default Research page returned "
         "with each result. Indexes describe conditions; they do not forecast outcomes "
@@ -138,17 +142,23 @@ mcp = MCPServer(
 
 
 def _client_name(ctx: Context | None) -> str:
-    """Pull `clientInfo.name` from the MCP initialize handshake.
+    """Name the caller for the per-client rate bucket.
 
-    Falls back to "default" when ctx is None (unit-test direct-call
-    path) or when the session has not been initialized.
+    `clientInfo.name` from the handshake (stdio); over stateless HTTP no
+    handshake reaches the tool call, so the User-Agent stands in. Falls back
+    to "default" when ctx is None (unit-test direct-call path).
     """
     if ctx is None:
         return "default"
     try:
-        params = ctx.request_context.session.client_params
+        rc = ctx.request_context
+        params = rc.session.client_params
         if params and params.clientInfo and params.clientInfo.name:
             return params.clientInfo.name
+        request = getattr(rc, "request", None)
+        agent = request.headers.get("user-agent", "") if request is not None else ""
+        if agent:
+            return agent[:80]
     except Exception:  # pragma: no cover — defensive
         pass
     return "default"
@@ -410,6 +420,89 @@ def _get_cross_correlations(
     return get_cross_correlations.run(slug)
 
 
+@mcp.tool(
+    name="search_counties",
+    description=(
+        "Find a county's 5-digit FIPS code by name, so you don't have to know it. "
+        "Matches with or without 'County'/'Parish' (e.g. 'Cook', 'Orleans Parish'); "
+        "narrow with a state code or name. Each match carries its County Distress "
+        "Index score, national rank (1 = most distressed) and page. Pass the fips "
+        "to get_county_scorecard for the full scorecard."
+    ),
+    annotations=ToolAnnotations(
+        title="Search counties",
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
+def _search_counties(
+    query: Annotated[str, Field(description="County name, e.g. 'Cook' or 'Cook County'.")],
+    state: Annotated[
+        str | None,
+        Field(description="Optional two-letter code ('IL') or full state name."),
+    ] = None,
+    limit: Annotated[int, Field(description="Max results (1-25). Default 10.")] = 10,
+    ctx: Context | None = None,
+) -> dict:
+    """Find counties by name."""
+    _gate(ctx, "search_counties")
+    return search_counties.run(query, state=state, limit=limit)
+
+
+@mcp.tool(
+    name="get_state_scorecard",
+    description=(
+        "Fetch one state's State Distress Index (SDI): its rank among the 50 "
+        "states (1 = most distressed), its 0-100 score (the share of the 50 "
+        "states and D.C. it is more distressed than), its fifth, whether its "
+        "credit distress is above, about or below what its poverty rate implies, "
+        "and the four credit measures behind it (card, auto and mortgage loans "
+        "90+ days late; collections). Accepts 'TX' or 'Texas'."
+    ),
+    annotations=ToolAnnotations(
+        title="Get state scorecard",
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
+def _get_state_scorecard(
+    state: Annotated[str, Field(description="Two-letter code ('TX') or full name ('Texas'). D.C. is included.")],
+    ctx: Context | None = None,
+) -> dict:
+    """Fetch one state's State Distress Index row."""
+    _gate(ctx, "get_state_scorecard")
+    return get_state_scorecard.run(state)
+
+
+@mcp.tool(
+    name="get_top_distressed",
+    description=(
+        "List the most financially distressed states (State Distress Index) or "
+        "counties (County Distress Index), most distressed first. Use "
+        "level='state' or level='county'."
+    ),
+    annotations=ToolAnnotations(
+        title="Get most distressed places",
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
+def _get_top_distressed(
+    level: Annotated[str, Field(description="'state' or 'county'.", json_schema_extra={"enum": ["state", "county"]})] = "state",
+    limit: Annotated[int, Field(description="How many to return (1-50). Default 10.")] = 10,
+    ctx: Context | None = None,
+) -> dict:
+    """List the most distressed states or counties."""
+    _gate(ctx, "get_top_distressed")
+    return get_top_distressed.run(level, limit)
+
+
 # ----------------------------------------------------------------------
 # Probe handshake — synchronous, does NOT enter the stdio loop.
 # ----------------------------------------------------------------------
@@ -442,6 +535,21 @@ def probe_handshake(transport: str = "stdio") -> dict:
         "transport": transport,
         "tools": tools,
     }
+
+
+def build_streamable_http_app():
+    """The /mcp Starlette app, stateless with plain JSON replies.
+
+    Stateful SSE (the SDK default) let clients hold idle streams open until
+    Cloud Run's request timeout, which billed a vCPU around the clock
+    (~$54/mo, Dec 2026). Every tool here is a one-shot read, so nothing
+    needs a session or a stream.
+    """
+    return mcp.streamable_http_app(
+        transport_security=_build_transport_security(),
+        stateless_http=True,
+        json_response=True,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -501,11 +609,7 @@ def main(argv: list[str] | None = None) -> int:
 
         from scripts.machine_layer.http_app import build_app
 
-        app = build_app(
-            mcp.streamable_http_app(
-                transport_security=_build_transport_security()
-            )
-        )
+        app = build_app(build_streamable_http_app())
         logger.info("mcp-http-listening host=%s port=%d", args.host, args.port)
         uvicorn.run(
             app,

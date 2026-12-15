@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "american-default-mcp/v1/get_state_scorecard_output.json",
+  "title": "get_state_scorecard output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "state",
+    "abbr",
+    "rank",
+    "rank_tied",
+    "score",
+    "fifth",
+    "fifth_label",
+    "url",
+    "ranked_among",
+    "score_meaning",
+    "measures",
+    "last_updated",
+    "source_attribution",
+    "credit_line"
+  ],
+  "properties": {
+    "state": {
+      "type": "string"
+    },
+    "abbr": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+    },
+    "rank": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "rank_tied": {
+      "type": "boolean"
+    },
+    "score": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "fifth": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "fifth_label": {
+      "type": "string"
+    },
+    "vs_poverty_rate": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "card_90_days_late_pct": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "auto_90_days_late_pct": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "mortgage_90_days_late_pct": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "collections_pct": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "url": {
+      "type": "string"
+    },
+    "ranked_among": {
+      "type": "string"
+    },
+    "score_meaning": {
+      "type": "string"
+    },
+    "measures": {
+      "type": "string"
+    },
+    "last_updated": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_attribution": {
+      "type": "string"
+    },
+    "credit_line": {
+      "type": "string"
+    }
+  }
+}

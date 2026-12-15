@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "american-default-mcp/v1/get_top_distressed_input.json",
+  "title": "get_top_distressed input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "level"
+  ],
+  "properties": {
+    "level": {
+      "type": "string",
+      "enum": [
+        "state",
+        "county"
+      ]
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    }
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "american-default-mcp/v1/search_counties_output.json",
+  "title": "search_counties output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "query",
+    "state",
+    "total_matches",
+    "results",
+    "next_step"
+  ],
+  "properties": {
+    "query": {
+      "type": "string"
+    },
+    "state": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "total_matches": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "results": {
+      "type": "array",
+      "maxItems": 25,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fips",
+          "county_name",
+          "state_name",
+          "state_abbr",
+          "composite_score",
+          "score_gloss",
+          "national_rank",
+          "state_rank",
+          "population",
+          "url"
+        ],
+        "properties": {
+          "fips": {
+            "type": "string",
+            "pattern": "^[0-9]{5}$"
+          },
+          "county_name": {
+            "type": "string"
+          },
+          "state_name": {
+            "type": "string"
+          },
+          "state_abbr": {
+            "type": "string"
+          },
+          "composite_score": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "score_gloss": {
+            "type": "string"
+          },
+          "national_rank": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state_rank": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "population": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "next_step": {
+      "type": "string"
+    }
+  }
+}
