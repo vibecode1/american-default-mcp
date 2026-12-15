@@ -10,11 +10,16 @@ clients.
 from __future__ import annotations
 
 import logging
+import re
 
 from mcp.server.mcpserver.exceptions import ToolError
 
 from scripts.machine_layer.citation import build_adi_citation
-from scripts.machine_layer.data_loaders import load_adi_composite, load_adi_latest
+from scripts.machine_layer.data_loaders import (
+    load_adi_composite,
+    load_adi_latest,
+    load_site_json,
+)
 from scripts.machine_layer.freshness import freshness_for_dataset
 from scripts.machine_layer.schemas import (
     ADICompositeResponse,
@@ -32,10 +37,48 @@ ADI_CADENCE = "quarterly"
 # Family-v1 rows are quarter-keyed; the freshness reference date for a
 # quarter is its last day (same rule as the source-data timestamps audit).
 _QUARTER_END = {"1": "03-31", "2": "06-30", "3": "09-30", "4": "12-31"}
+_QUARTER = re.compile(r"\d{4}-Q[1-4]")
 
 
 def _quarter_end_iso(quarter: str) -> str:
     return f"{quarter[:4]}-{_QUARTER_END[quarter[6]]}"
+
+
+def _site_reading() -> tuple[dict, dict] | None:
+    """Return the site's current index reading as (latest_row, latest), or None."""
+    site = load_site_json("/api/adi.json") or {}
+    current = site.get("current")
+    if not isinstance(current, dict):
+        return None
+    try:
+        quarter = current["quarter"]
+        if not _QUARTER.fullmatch(quarter):
+            raise ValueError(f"bad quarter {quarter!r}")
+        row = {
+            "quarter": quarter,
+            "composite": float(current["score"]),
+            "band": int(current["band"]),
+            "band_label": str(current["band_label"]),
+            "domains": {
+                name: {
+                    "score": float(domain["score"]),
+                    "members_present": int(domain["members_present"]),
+                }
+                for name, domain in current["domains"].items()
+            },
+            "members": {k: float(v) for k, v in current["members"].items()},
+        }
+        latest = {
+            "as_of": quarter,
+            "reading": str(current["reading"]),
+            "rank_in_history": current["rank_in_history"],
+        }
+        float(latest["rank_in_history"]["percent_of_quarters_below"])
+        str(latest["rank_in_history"]["reading"])
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        logger.warning("site index reading is malformed; using the copy: %s", exc)
+        return None
+    return row, latest
 
 
 def run() -> dict:
@@ -47,18 +90,22 @@ def run() -> dict:
     """
     validate_tool_input(TOOL_NAME, {})
 
-    data = load_adi_composite()
-    history = data.get("data") or []
-    if not history:
-        raise ToolError("no_data: ADI index is empty")
+    site_reading = _site_reading()
+    if site_reading is not None:
+        latest_row, latest = site_reading
+    else:
+        data = load_adi_composite()
+        history = data.get("data") or []
+        if not history:
+            raise ToolError("no_data: ADI index is empty")
 
-    latest_row = history[-1]
-    latest = load_adi_latest()
-    if not latest or latest.get("as_of") != latest_row.get("quarter"):
-        raise ToolError(
-            "inconsistent_data: canonical adi.composite.latest disagrees "
-            "with the last history row"
-        )
+        latest_row = history[-1]
+        latest = load_adi_latest()
+        if not latest or latest.get("as_of") != latest_row.get("quarter"):
+            raise ToolError(
+                "inconsistent_data: canonical adi.composite.latest disagrees "
+                "with the last history row"
+            )
 
     domains = {
         name: ADIDomainScore(

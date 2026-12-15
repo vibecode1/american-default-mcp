@@ -110,6 +110,20 @@ def _score(q_norm: str, meta: dict[str, Any]) -> float:
     return best
 
 
+def rank_matches(query: str) -> list[tuple[float, int, str, dict[str, Any]]]:
+    """Every indicator matching `query` as (score, name length, slug, meta),
+    best first: score DESC, shorter name first, then slug."""
+    q_norm = _norm(query)
+    scored = []
+    for slug, meta in load_indicator_registry()["by_slug"].items():
+        s = _score(q_norm, meta)
+        if s > 0:
+            display = meta.get("branded_name") or meta.get("name", "")
+            scored.append((s, len(display), slug, meta))
+    scored.sort(key=lambda row: (-row[0], row[1], row[2]))
+    return scored
+
+
 def run(query: str, limit: int = DEFAULT_LIMIT) -> dict:
     """Substring+prefix search over the indicator registry.
 
@@ -138,22 +152,7 @@ def run(query: str, limit: int = DEFAULT_LIMIT) -> dict:
     if limit > MAX_LIMIT:
         limit = MAX_LIMIT
 
-    q_norm = _norm(q)
-    registry = load_indicator_registry()
-
-    scored: list[tuple[float, int, str, dict[str, Any]]] = []
-    for slug, meta in registry["by_slug"].items():
-        s = _score(q_norm, meta)
-        if s <= 0:
-            continue
-        # Tie-break tuple: (-score, len(display), slug) — shorter names first
-        display = meta.get("branded_name") or meta.get("name", "")
-        scored.append((s, len(display), slug, meta))
-
-    # Sort: score DESC, display-length ASC, slug ASC
-    scored.sort(key=lambda row: (-row[0], row[1], row[2]))
-
-    top = scored[:limit]
+    top = rank_matches(q)[:limit]
     results = [
         SearchResult(
             slug=slug,

@@ -6,7 +6,7 @@
 # requirements.lock; they drifted three ways before SDK 2.x (this file was
 # still on 1.27 while requirements.txt said 1.28).
 mcp>=2.3.0,<2.4.0
-uvicorn>=0.30
-starlette>=0.40
-jsonschema>=4.0
-python-multipart>=0.0.9
+uvicorn>=0.57.0
+starlette>=1.10.0
+jsonschema>=4.26.0
+python-multipart>=0.0.34

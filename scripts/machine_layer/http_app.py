@@ -3,10 +3,9 @@
 Wraps ``MCPServer.streamable_http_app()`` (a Starlette ASGI app) with two
 ASGI middlewares plus extra non-MCP routes:
 
-1. **Bearer-auth middleware (tier model).** No bearer header = anonymous
-   tier (allowed at lower rate). Valid bearer = issued tier (allowed at
-   higher rate). Invalid bearer = HTTP 401. The tier is stamped on the
-   ASGI scope so the rate-limit layer can apply different caps.
+1. **Bearer-auth middleware.** No bearer header = anonymous tier. Valid
+   bearer = issued tier. Invalid bearer = HTTP 401. The tier is stamped on
+   the ASGI scope; no limit reads it yet, so both tiers share the same caps.
 
 2. **Per-IP rate-limit middleware.** Sliding-window cap by IP-prefix
    (``/24`` for IPv4, ``/64`` for IPv6) at 100 rpm / 1000 rph. Cost
@@ -426,22 +425,29 @@ async def _contact_post(request: Request) -> Response:
 # ---------------------------------------------------------------------
 
 
+async def _no_sse_stream(_request: Request) -> Response:
+    return Response(status_code=405, headers={"Allow": "POST"})
+
+
 def build_app(mcp_app=None) -> Starlette:
     """Construct the Starlette app for the MCP HTTP transport."""
     if mcp_app is None:
-        from scripts.machine_layer.mcp_server import (
-            _build_transport_security,
-            mcp as _mcp,
-        )
+        from scripts.machine_layer.mcp_server import build_streamable_http_app
 
-        mcp_app = _mcp.streamable_http_app(
-            transport_security=_build_transport_security()
-        )
+        mcp_app = build_streamable_http_app()
 
     routes: list = [
         Route(path, endpoint=discovery_response, methods=["GET", "HEAD", "OPTIONS"])
         for path in (CARD_PATH, COMPAT_CARD_PATH, CATALOG_PATH)
-    ] + list(mcp_app.routes)
+    ]
+    # Stateless mode still answers GET /mcp with an SSE stream that never
+    # closes, and an idle stream bills Cloud Run until its timeout. The spec
+    # lets a server without server-initiated messages answer 405 instead.
+    routes += [
+        Route(r.path, endpoint=_no_sse_stream, methods=["GET"])
+        for r in mcp_app.routes
+    ]
+    routes += list(mcp_app.routes)
     routes.append(Route(HEALTH_PATH, endpoint=_healthz, methods=["GET"]))
     routes.append(Route(CONTACT_PATH, endpoint=_contact_post, methods=["POST"]))
 
